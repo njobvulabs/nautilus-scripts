@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -26,12 +27,42 @@ QUALITY = {
 }
 
 AUDIO = {
-    "mp3": ["-vn", "-acodec", "libmp3lame", "-ab", "320k"],
-    "m4a": ["-vn", "-c:a", "aac", "-b:a", "192k"],
-    "wav": ["-vn", "-c:a", "pcm_s16le"],
+    "mp3": ["-c:a", "libmp3lame", "-b:a", "320k"],
+    "m4a": ["-c:a", "aac", "-b:a", "192k"],
+    "wav": ["-c:a", "pcm_s16le"],
 }
 
+AUDIO_LABEL = {
+    "mp3": " (MP3 320k)",
+    "m4a": " (AAC 192k)",
+    "wav": " (WAV)",
+}
+
+AUDIO_EXT = {
+    "aac": "m4a",
+    "mp3": "mp3",
+    "opus": "opus",
+    "vorbis": "ogg",
+    "flac": "flac",
+    "ac3": "ac3",
+    "eac3": "eac3",
+    "dts": "dts",
+    "alac": "m4a",
+    "truehd": "mka",
+}
+
+MAP_AV = ["-map", "0:v:0?", "-map", "0:a:0?"]
+
 STATE = {"proc": None, "stop": False}
+
+
+class Job:
+    def __init__(self, output, args, expected=None, temp_dir=None, final_dir=None):
+        self.output = output
+        self.args = args
+        self.expected = expected
+        self.temp_dir = temp_dir
+        self.final_dir = final_dir
 
 
 def _on_signal(signum, frame):
@@ -47,37 +78,107 @@ def _on_signal(signum, frame):
 def unique_path(path):
     if not os.path.exists(path):
         return path
-    base, ext = os.path.splitext(path)
+    root, ext = os.path.splitext(path)
     i = 1
-    while os.path.exists(f"{base}_{i}{ext}"):
+    while os.path.exists(f"{root}_{i}{ext}"):
         i += 1
-    return f"{base}_{i}{ext}"
+    return f"{root}_{i}{ext}"
+
+
+def unique_dir(path):
+    if not os.path.exists(path):
+        return path
+    i = 1
+    while os.path.exists(f"{path}_{i}"):
+        i += 1
+    return f"{path}_{i}"
+
+
+def output_for(src, suffix, ext):
+    base = os.path.splitext(os.path.basename(src))[0]
+    directory = os.path.dirname(src) or "."
+    return unique_path(os.path.join(directory, f"{base}{suffix}{ext}"))
+
+
+def _ffprobe(src, extra):
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", *extra, src],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def probe_duration(src):
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=nk=1:nw=1",
+                src,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return float(result.stdout.strip())
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def probe_streams(src):
+    types = _ffprobe(
+        src, ["-show_entries", "stream=codec_type", "-of", "csv=p=0"]
+    )
+    has_video = "video" in types.split()
+    has_audio = "audio" in types.split()
+    codec = None
+    if has_audio:
+        codec = _ffprobe(
+            src,
+            [
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "default=nk=1:nw=1",
+            ],
+        ) or None
+    return has_video, has_audio, codec
+
+
+def audio_copy_ext(codec):
+    if codec and codec.startswith("pcm_"):
+        return "wav"
+    return AUDIO_EXT.get(codec or "", "mka")
+
+
+def _encode_av():
+    return [
+        "-c:v",
+        "libx264",
+        "-crf",
+        "23",
+        "-preset",
+        "medium",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+    ]
 
 
 def build_job(mode, src):
-    base, ext = os.path.splitext(src)
-    if mode.startswith("quality:"):
-        tag = mode.split(":", 1)[1]
-        return base + f"_{tag}.mp4", QUALITY[tag], None
-    if mode.startswith("audio:"):
-        out_ext = mode.split(":", 1)[1]
-        return base + f".{out_ext}", AUDIO[out_ext], None
-    if mode == "gif":
-        return (
-            base + ".gif",
-            ["-vf", "fps=12,scale=480:-1:flags=lanczos"],
-            None,
-        )
-    if mode == "remux_mp4":
-        return base + "_remuxed.mp4", ["-c", "copy"], None
-    if mode == "mute":
-        return base + f"_muted{ext}", ["-an", "-vcodec", "copy"], None
-    if mode == "trim30":
-        return (
-            base + f"_preview{ext}",
-            ["-ss", "00:00:00", "-t", "00:00:30", "-c", "copy"],
-            30.0,
-        )
     if mode == "legacy_avi":
         out_dir = os.path.join(os.path.dirname(src), "converted")
         os.makedirs(out_dir, exist_ok=True)
@@ -105,30 +206,174 @@ def build_job(mode, src):
             "-b:a",
             "192k",
         ]
-        return out, args, None
+        return Job(out, args)
+
+    if mode.startswith("quality:"):
+        tag = mode.split(":", 1)[1]
+        return Job(
+            output_for(src, f" ({tag})", ".mp4"),
+            MAP_AV + QUALITY[tag],
+        )
+
+    if mode.startswith("resize:"):
+        pct = int(mode.split(":", 1)[1])
+        factor = pct / 100
+        vf = f"scale=trunc(iw*{factor}/2)*2:-2"
+        return Job(
+            output_for(src, f" ({pct}%)", ".mp4"),
+            MAP_AV + ["-vf", vf] + _encode_av(),
+        )
+
+    if mode.startswith("to:"):
+        fmt = mode.split(":", 1)[1]
+        if fmt == "webm":
+            args = [
+                "-c:v",
+                "libvpx-vp9",
+                "-crf",
+                "32",
+                "-b:v",
+                "0",
+                "-row-mt",
+                "1",
+                "-c:a",
+                "libopus",
+                "-b:a",
+                "128k",
+            ]
+            suffix = " (VP9)"
+        else:
+            args = _encode_av()
+            suffix = " (H.264)"
+        return Job(output_for(src, suffix, f".{fmt}"), MAP_AV + args)
+
+    if mode.startswith("copy:") or mode == "remux_mp4":
+        fmt = "mp4" if mode == "remux_mp4" else mode.split(":", 1)[1]
+        return Job(
+            output_for(src, " (remuxed)", f".{fmt}"),
+            MAP_AV + ["-c", "copy"],
+        )
+
+    if mode.startswith("speed:"):
+        factor = float(mode.split(":", 1)[1])
+        has_video, has_audio, _ = probe_streams(src)
+        if not has_video:
+            raise ValueError("No video stream found")
+        graph = f"[0:v]setpts=PTS/{factor:g}[v]"
+        maps = ["-map", "[v]"]
+        if has_audio:
+            graph += f";[0:a]atempo={factor:g}[a]"
+            maps += ["-map", "[a]"]
+        return Job(
+            output_for(src, f" ({factor:g}x)", ".mp4"),
+            ["-filter_complex", graph] + maps + _encode_av(),
+        )
+
+    if mode.startswith("rotate:"):
+        deg = mode.split(":", 1)[1]
+        vf = {
+            "90": "transpose=1",
+            "180": "hflip,vflip",
+            "270": "transpose=2",
+        }[deg]
+        return Job(
+            output_for(src, f" ({deg} deg)", ".mp4"),
+            MAP_AV + ["-vf", vf] + _encode_av(),
+        )
+
+    if mode.startswith("flip:"):
+        direction = mode.split(":", 1)[1]
+        vf = "hflip" if direction == "h" else "vflip"
+        label = "H" if direction == "h" else "V"
+        return Job(
+            output_for(src, f" (flipped {label})", ".mp4"),
+            MAP_AV + ["-vf", vf] + _encode_av(),
+        )
+
+    if mode.startswith("fps:"):
+        rate = mode.split(":", 1)[1]
+        return Job(
+            output_for(src, f" ({rate} fps)", ".mp4"),
+            MAP_AV + ["-vf", f"fps={rate}"] + _encode_av(),
+        )
+
+    if mode.startswith("aspect:"):
+        ratio = mode.split(":", 1)[1]
+        _, ext = os.path.splitext(src)
+        return Job(
+            output_for(src, f" ({ratio})", ext),
+            MAP_AV + ["-c", "copy", "-aspect", ratio],
+        )
+
+    if mode == "gif" or mode.startswith("gif:"):
+        rate = mode.split(":", 1)[1] if ":" in mode else "12"
+        vf = (
+            f"fps={rate},scale=480:-1:flags=lanczos,"
+            "split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
+        )
+        return Job(
+            output_for(src, f" ({rate} FPS)", ".gif"),
+            ["-vf", vf, "-loop", "0"],
+        )
+
+    if mode.startswith("frames:"):
+        rate = mode.split(":", 1)[1]
+        base = os.path.splitext(os.path.basename(src))[0]
+        parent = os.path.dirname(src) or "."
+        final_dir = unique_dir(os.path.join(parent, f"{base} (frames)"))
+        temp_dir = tempfile.mkdtemp(prefix=".ffmpeg-frames-", dir=parent)
+        pattern = os.path.join(temp_dir, "frame_%05d.png")
+        return Job(
+            pattern,
+            ["-vf", f"fps={rate}", "-start_number", "1"],
+            temp_dir=temp_dir,
+            final_dir=final_dir,
+        )
+
+    if mode.startswith("audio:"):
+        ext = mode.split(":", 1)[1]
+        label = AUDIO_LABEL.get(ext, f" ({ext.upper()})")
+        return Job(
+            output_for(src, label, f".{ext}"),
+            ["-map", "0:a:0?", "-vn"] + AUDIO[ext],
+        )
+
+    if mode == "audio_copy":
+        _, has_audio, codec = probe_streams(src)
+        if not has_audio:
+            raise ValueError("No audio stream found")
+        ext = audio_copy_ext(codec)
+        return Job(
+            output_for(src, " (copy)", f".{ext}"),
+            ["-map", "0:a:0?", "-vn", "-c:a", "copy"],
+        )
+
+    if mode == "mute":
+        _, ext = os.path.splitext(src)
+        return Job(
+            output_for(src, " (no audio)", ext),
+            ["-map", "0:v:0", "-c:v", "copy", "-an"],
+        )
+
+    if mode == "trim30":
+        _, ext = os.path.splitext(src)
+        return Job(
+            output_for(src, " (30s preview)", ext),
+            MAP_AV + ["-t", "00:00:30", "-c", "copy"],
+            30.0,
+        )
+
     raise ValueError(f"Unknown mode: {mode}")
 
 
-def probe_duration(src):
+def _cleanup_partial(job):
+    if job.temp_dir:
+        shutil.rmtree(job.temp_dir, ignore_errors=True)
+        return
     try:
-        result = subprocess.run(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=nk=1:nw=1",
-                src,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        return float(result.stdout.strip())
-    except (ValueError, OSError, subprocess.SubprocessError):
-        return None
+        os.remove(job.output)
+    except OSError:
+        pass
 
 
 class Zenity:
@@ -201,8 +446,12 @@ def show_error(text):
 
 
 def process_file(mode, src, index, total, zenity):
-    out, args, expected = build_job(mode, src)
-    duration = expected if expected is not None else probe_duration(src)
+    try:
+        job = build_job(mode, src)
+    except (ValueError, KeyError, OSError) as exc:
+        return "error", f"{os.path.basename(src)}: {exc}"
+
+    duration = job.expected if job.expected is not None else probe_duration(src)
     name = os.path.basename(src)
     zenity.update(f"File {index} of {total}: {name}", 0)
 
@@ -219,8 +468,8 @@ def process_file(mode, src, index, total, zenity):
             "-i",
             src,
         ]
-        + args
-        + [out, "-y"]
+        + job.args
+        + [job.output, "-y"]
     )
 
     try:
@@ -233,6 +482,7 @@ def process_file(mode, src, index, total, zenity):
         )
     except OSError as exc:
         errfile.close()
+        _cleanup_partial(job)
         return "error", f"Could not start ffmpeg: {exc}"
 
     STATE["proc"] = proc
@@ -294,14 +544,22 @@ def process_file(mode, src, index, total, zenity):
         errfile.close()
 
     if cancelled or STATE["stop"]:
-        try:
-            os.remove(out)
-        except OSError:
-            pass
+        _cleanup_partial(job)
         return "cancelled", ""
 
     if proc.returncode != 0:
+        _cleanup_partial(job)
         return "error", err or f"ffmpeg failed on {name}"
+
+    if job.temp_dir and job.final_dir:
+        final_dir = job.final_dir
+        if os.path.exists(final_dir):
+            final_dir = unique_dir(final_dir)
+        try:
+            os.rename(job.temp_dir, final_dir)
+        except OSError as exc:
+            _cleanup_partial(job)
+            return "error", f"{name}: could not finalize frames: {exc}"
 
     return "done", ""
 
@@ -321,6 +579,7 @@ def main():
 
     zenity = Zenity()
     total = len(files)
+    errors = []
     try:
         for index, src in enumerate(files, 1):
             if zenity.cancelled or STATE["stop"]:
@@ -331,9 +590,16 @@ def main():
             if status == "cancelled":
                 break
             if status == "error":
-                show_error(message)
+                errors.append(message)
     finally:
         zenity.close()
+
+    if errors:
+        text = "\n\n".join(errors[:10])
+        if len(errors) > 10:
+            text += f"\n\n…and {len(errors) - 10} more."
+        show_error(text)
+        return 1
 
     return 0
 

@@ -154,7 +154,7 @@ fi
 
 echo
 if report_deps; then
-  echo "Done. Right-click selected videos for 'FFmpeg Tools' or a disk image for 'QEMU Convert'."
+  echo "Done. Right-click selected video/audio files for 'FFmpeg Tools' or a disk image for 'QEMU Convert'."
   exit 0
 fi
 

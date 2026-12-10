@@ -7,27 +7,79 @@ from gi.repository import GObject, Nautilus
 
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg_batch.py")
 
+VIDEO_EXTS = (
+    ".mp4",
+    ".mkv",
+    ".avi",
+    ".webm",
+    ".mov",
+    ".flv",
+    ".wmv",
+    ".m4v",
+    ".mpg",
+    ".mpeg",
+    ".ts",
+    ".mts",
+    ".m2ts",
+    ".3gp",
+    ".ogv",
+    ".vob",
+)
+
+AUDIO_EXTS = (
+    ".mp3",
+    ".m4a",
+    ".aac",
+    ".flac",
+    ".ogg",
+    ".oga",
+    ".opus",
+    ".wav",
+    ".wma",
+    ".aiff",
+    ".aif",
+    ".alac",
+    ".mka",
+    ".ac3",
+    ".dts",
+)
+
+
+def _kind(file):
+    try:
+        mime = (file.get_mime_type() or "").lower()
+    except (AttributeError, TypeError):
+        mime = ""
+    if mime.startswith("video/"):
+        return "video"
+    if mime.startswith("audio/"):
+        return "audio"
+    name = file.get_name().lower()
+    if name.endswith(VIDEO_EXTS):
+        return "video"
+    if name.endswith(AUDIO_EXTS):
+        return "audio"
+    return None
+
 
 class FFmpegToolsExtension(GObject.GObject, Nautilus.MenuProvider):
 
   def get_file_items(self, files):
-    video_exts = (
-        ".mp4",
-        ".mkv",
-        ".avi",
-        ".webm",
-        ".mov",
-        ".flv",
-        ".wmv",
-        ".m4v",
-    )
-    media_files = [
-        f for f in files if f.get_name().lower().endswith(video_exts)
-    ]
-    if not media_files:
+    if not shutil.which("ffmpeg"):
       return ()
 
-    # Main Top-Level Menu
+    videos = []
+    audios = []
+    for file in files:
+      kind = _kind(file)
+      if kind == "video":
+        videos.append(file)
+      elif kind == "audio":
+        audios.append(file)
+    if not videos and not audios:
+      return ()
+    media = videos + audios
+
     main_item = Nautilus.MenuItem(
         name="FFmpegTools::Main",
         label="FFmpeg Tools",
@@ -36,113 +88,212 @@ class FFmpegToolsExtension(GObject.GObject, Nautilus.MenuProvider):
     main_menu = Nautilus.Menu()
     main_item.set_submenu(main_menu)
 
-    # -------------------------------------------------------------
-    # Submenu 1: Video Quality & Resolution Scaling
-    # -------------------------------------------------------------
-    quality_item = Nautilus.MenuItem(
-        name="FFmpegTools::Quality",
-        label="Video Quality & Scaling",
-        tip="Change resolution or compression presets",
-    )
-    quality_menu = Nautilus.Menu()
-    quality_item.set_submenu(quality_menu)
-
-    q_options = [
-        ("Convert to 1080p (Full HD)", "1080p"),
-        ("Convert to 720p (HD)", "720p"),
-        ("Convert to 480p (SD)", "480p"),
-        ("High Compression (Smaller File Size)", "compressed"),
-        ("Fast Transcode (Lower CPU Load)", "fast"),
-    ]
-
-    for label, tag in q_options:
-      sub = Nautilus.MenuItem(
-          name=f"FFmpegTools::Q_{tag}", label=label, tip=f"Process as {label}"
-      )
-      sub.connect(
-          "activate", self._launch, media_files, f"quality:{tag}"
-      )
-      quality_menu.append_item(sub)
-
-    main_menu.append_item(quality_item)
-
-    # -------------------------------------------------------------
-    # Submenu 2: Audio Extraction
-    # -------------------------------------------------------------
-    audio_item = Nautilus.MenuItem(
-        name="FFmpegTools::Audio",
-        label="Extract Audio Track",
-        tip="Extract audio into various formats",
-    )
-    audio_menu = Nautilus.Menu()
-    audio_item.set_submenu(audio_menu)
-
-    a_options = [
-        ("Extract MP3 (High Quality 320kbps)", "mp3"),
-        ("Extract AAC", "m4a"),
-        ("Extract Uncompressed WAV", "wav"),
-    ]
-
-    for label, ext in a_options:
-      sub = Nautilus.MenuItem(
-          name=f"FFmpegTools::A_{ext}", label=label, tip=f"Extract to .{ext}"
-      )
-      sub.connect(
-          "activate", self._launch, media_files, f"audio:{ext}"
-      )
-      audio_menu.append_item(sub)
-
-    main_menu.append_item(audio_item)
-
-    # -------------------------------------------------------------
-    # Submenu 3: Quick Utilities
-    # -------------------------------------------------------------
-    util_item = Nautilus.MenuItem(
-        name="FFmpegTools::Utils",
-        label="Quick Utilities",
-        tip="Video utility shortcuts",
-    )
-    util_menu = Nautilus.Menu()
-    util_item.set_submenu(util_menu)
-
-    u_options = [
-        ("Convert to Animated GIF", "gif"),
-        ("Remux to MP4 Container (Fast)", "remux_mp4"),
-        ("Remove Audio Track (Mute Video)", "mute"),
-        ("Trim First 30 Seconds Preview", "trim30"),
-    ]
-
-    for label, tag in u_options:
-      sub = Nautilus.MenuItem(
-          name=f"FFmpegTools::U_{tag}", label=label, tip=f"Run {label}"
-      )
-      sub.connect("activate", self._launch, media_files, tag)
-      util_menu.append_item(sub)
-
-    main_menu.append_item(util_item)
-
-    # -------------------------------------------------------------
-    # Submenu 4: Legacy TV / DVD Player Compatibility
-    # -------------------------------------------------------------
-    legacy_item = Nautilus.MenuItem(
-        name="FFmpegTools::Legacy",
-        label="Legacy / DVD Player",
-        tip="Convert for old TV / DVD players (AVI · Xvid)",
-    )
-    legacy_menu = Nautilus.Menu()
-    legacy_item.set_submenu(legacy_menu)
-
-    legacy_sub = Nautilus.MenuItem(
-        name="FFmpegTools::LegacyAvi",
-        label="Convert to AVI (Xvid, 640px, 25fps)",
-        tip="Output a DVD-player-compatible AVI into a converted/ folder",
-    )
-    legacy_sub.connect("activate", self._launch, media_files, "legacy_avi")
-    legacy_menu.append_item(legacy_sub)
-
-    main_menu.append_item(legacy_item)
+    if videos:
+      self._build_video(main_menu, videos)
+    self._build_audio(main_menu, media)
+    if videos:
+      self._build_legacy(main_menu, videos)
 
     return (main_item,)
+
+  def _group(self, parent, name, label, tip):
+    item = Nautilus.MenuItem(name=name, label=label, tip=tip)
+    menu = Nautilus.Menu()
+    item.set_submenu(menu)
+    parent.append_item(item)
+    return menu
+
+  def _append(self, menu, name, label, tip, files, mode):
+    item = Nautilus.MenuItem(name=name, label=label, tip=tip)
+    item.connect("activate", self._launch, files, mode)
+    menu.append_item(item)
+
+  def _build_video(self, main_menu, videos):
+    video_menu = self._group(
+        main_menu, "FFmpegTools::Video", "Video", "Video conversion and editing"
+    )
+
+    size_menu = self._group(
+        video_menu,
+        "FFmpegTools::Video::Size",
+        "Size & Quality",
+        "Change resolution, compression, or scale",
+    )
+    for tag, label in [
+        ("1080p", "Convert to 1080p (Full HD)"),
+        ("720p", "Convert to 720p (HD)"),
+        ("480p", "Convert to 480p (SD)"),
+        ("compressed", "High Compression (Smaller File Size)"),
+        ("fast", "Fast Transcode (Lower CPU Load)"),
+    ]:
+      self._append(
+          size_menu,
+          f"FFmpegTools::Video::Q_{tag}",
+          label,
+          f"Process as {label}",
+          videos,
+          f"quality:{tag}",
+      )
+    for pct in (25, 50, 75):
+      self._append(
+          size_menu,
+          f"FFmpegTools::Video::R_{pct}",
+          f"Scale to {pct}%",
+          f"Resize to {pct} percent",
+          videos,
+          f"resize:{pct}",
+      )
+
+    convert_menu = self._group(
+        video_menu,
+        "FFmpegTools::Video::Convert",
+        "Convert",
+        "Re-encode or remux the container",
+    )
+    for tag, label, mode in [
+        ("ToMp4", "Convert to MP4 (H.264)", "to:mp4"),
+        ("ToMkv", "Convert to MKV (H.264)", "to:mkv"),
+        ("ToWebm", "Convert to WebM (VP9)", "to:webm"),
+        ("RemuxMp4", "Remux to MP4 (stream copy)", "copy:mp4"),
+        ("RemuxMkv", "Remux to MKV (stream copy)", "copy:mkv"),
+    ]:
+      self._append(
+          convert_menu,
+          f"FFmpegTools::Video::{tag}",
+          label,
+          label,
+          videos,
+          mode,
+      )
+
+    motion_menu = self._group(
+        video_menu,
+        "FFmpegTools::Video::Motion",
+        "Speed & Rotation",
+        "Change playback speed, rotate, or flip",
+    )
+    for tag, label, mode in [
+        ("Speed05", "Speed 0.5x", "speed:0.5"),
+        ("Speed15", "Speed 1.5x", "speed:1.5"),
+        ("Speed20", "Speed 2.0x", "speed:2.0"),
+        ("Rotate90", "Rotate 90°", "rotate:90"),
+        ("Rotate180", "Rotate 180°", "rotate:180"),
+        ("Rotate270", "Rotate 270°", "rotate:270"),
+        ("FlipH", "Flip Horizontal", "flip:h"),
+        ("FlipV", "Flip Vertical", "flip:v"),
+    ]:
+      self._append(
+          motion_menu,
+          f"FFmpegTools::Video::{tag}",
+          label,
+          label,
+          videos,
+          mode,
+      )
+
+    frame_menu = self._group(
+        video_menu,
+        "FFmpegTools::Video::Frame",
+        "Frame & Aspect",
+        "Change frame rate or display aspect ratio",
+    )
+    for tag, label, mode in [
+        ("Fps24", "Frame Rate 24 fps", "fps:24"),
+        ("Fps30", "Frame Rate 30 fps", "fps:30"),
+        ("Fps60", "Frame Rate 60 fps", "fps:60"),
+        ("Aspect43", "Aspect Ratio 4:3", "aspect:4:3"),
+        ("Aspect169", "Aspect Ratio 16:9", "aspect:16:9"),
+        ("Aspect1610", "Aspect Ratio 16:10", "aspect:16:10"),
+        ("Aspect11", "Aspect Ratio 1:1", "aspect:1:1"),
+    ]:
+      self._append(
+          frame_menu,
+          f"FFmpegTools::Video::{tag}",
+          label,
+          label,
+          videos,
+          mode,
+      )
+
+    gif_menu = self._group(
+        video_menu,
+        "FFmpegTools::Video::Gif",
+        "GIF & Frames",
+        "Export an animated GIF or PNG frames",
+    )
+    for tag, label, mode in [
+        ("Gif5", "Export GIF (5 FPS)", "gif:5"),
+        ("Gif10", "Export GIF (10 FPS)", "gif:10"),
+        ("Gif12", "Export GIF (12 FPS)", "gif:12"),
+        ("Frames1", "Export Frames (1 FPS)", "frames:1"),
+        ("Frames5", "Export Frames (5 FPS)", "frames:5"),
+        ("Frames10", "Export Frames (10 FPS)", "frames:10"),
+    ]:
+      self._append(
+          gif_menu,
+          f"FFmpegTools::Video::{tag}",
+          label,
+          label,
+          videos,
+          mode,
+      )
+
+    utils_menu = self._group(
+        video_menu,
+        "FFmpegTools::Video::Utils",
+        "Utilities",
+        "Quick video utilities",
+    )
+    for tag, label, mode in [
+        ("Mute", "Remove Audio Track (Mute Video)", "mute"),
+        ("Trim30", "Trim First 30 Seconds Preview", "trim30"),
+    ]:
+      self._append(
+          utils_menu,
+          f"FFmpegTools::Video::{tag}",
+          label,
+          label,
+          videos,
+          mode,
+      )
+
+  def _build_audio(self, main_menu, media):
+    audio_menu = self._group(
+        main_menu,
+        "FFmpegTools::Audio",
+        "Audio",
+        "Extract or convert audio",
+    )
+    for tag, label, mode in [
+        ("Copy", "Copy Audio Stream (no re-encode)", "audio_copy"),
+        ("Mp3", "Convert / Extract MP3 (320 kbps)", "audio:mp3"),
+        ("M4a", "Convert / Extract AAC (192 kbps)", "audio:m4a"),
+        ("Wav", "Convert / Extract WAV (uncompressed)", "audio:wav"),
+    ]:
+      self._append(
+          audio_menu,
+          f"FFmpegTools::Audio::{tag}",
+          label,
+          label,
+          media,
+          mode,
+      )
+
+  def _build_legacy(self, main_menu, videos):
+    legacy_menu = self._group(
+        main_menu,
+        "FFmpegTools::Legacy",
+        "Legacy / DVD Player",
+        "Convert for old TV / DVD players (AVI · Xvid)",
+    )
+    self._append(
+        legacy_menu,
+        "FFmpegTools::Legacy::Avi",
+        "Convert to AVI (Xvid, 640px, 25fps)",
+        "Output a DVD-player-compatible AVI into a converted/ folder",
+        videos,
+        "legacy_avi",
+    )
 
   # --- Handler ---
   def _launch(self, menu, files, mode):
