@@ -264,17 +264,57 @@ class FFmpegToolsExtension(GObject.GObject, Nautilus.MenuProvider):
         "Audio",
         "Extract or convert audio",
     )
-    for tag, label, mode in [
-        ("Copy", "Copy Audio Stream (no re-encode)", "audio_copy"),
-        ("Mp3", "Convert / Extract MP3 (320 kbps)", "audio:mp3"),
-        ("M4a", "Convert / Extract AAC (192 kbps)", "audio:m4a"),
-        ("Wav", "Convert / Extract WAV (uncompressed)", "audio:wav"),
+    self._append(
+        audio_menu,
+        "FFmpegTools::Audio::Copy",
+        "Copy Audio Stream (no re-encode)",
+        "Keep the original audio stream without re-encoding",
+        media,
+        "audio_copy",
+    )
+
+    tiers = [
+        ("48", "48 kbps (mono)"),
+        ("192", "192 kbps (stereo)"),
+        ("320", "320 kbps (stereo)"),
+    ]
+    for fmt, tag, label in [
+        ("mp3", "Mp3", "MP3"),
+        ("m4a", "Aac", "AAC"),
+        ("ogg", "Ogg", "OGG (Vorbis)"),
+        ("opus", "Opus", "OPUS"),
     ]:
-      self._append(
+      submenu = self._group(
           audio_menu,
           f"FFmpegTools::Audio::{tag}",
           label,
+          f"Convert or extract {label} audio",
+      )
+      for tier, tier_label in tiers:
+        self._append(
+            submenu,
+            f"FFmpegTools::Audio::{tag}{tier}",
+            tier_label,
+            f"Convert / extract {label} at {tier_label}",
+            media,
+            f"audio:{fmt}:{tier}",
+        )
+
+    lossless = self._group(
+        audio_menu,
+        "FFmpegTools::Audio::Lossless",
+        "Lossless",
+        "Convert or extract lossless audio",
+    )
+    for tag, label, mode in [
+        ("Flac", "FLAC", "audio:flac"),
+        ("Wav", "WAV (uncompressed)", "audio:wav"),
+    ]:
+      self._append(
+          lossless,
+          f"FFmpegTools::Audio::Lossless::{tag}",
           label,
+          f"Convert / extract {label}",
           media,
           mode,
       )

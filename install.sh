@@ -33,7 +33,13 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$SCRIPT_DIR/extensions"
 DEST="${XDG_DATA_HOME:-$HOME/.local/share}/nautilus-python/extensions"
-FILES=(ffmpeg_tools.py ffmpeg_batch.py qemu_convert.py)
+FILES=(
+  ffmpeg_tools.py
+  ffmpeg_batch.py
+  file_tools.py
+  file_batch.py
+  qemu_convert.py
+)
 
 detect_family() {
   local id=""
@@ -65,18 +71,21 @@ print_install_hint() {
   echo "Install the missing dependencies with:"
   case "$family" in
     arch)
-      echo "  sudo pacman -S --needed nautilus-python ffmpeg zenity qemu-img"
+      echo "  sudo pacman -S --needed nautilus-python ffmpeg zenity qemu-img \\"
+      echo "    imagemagick poppler ghostscript p7zip zip unzip libarchive unrar zstd xz bzip2"
       ;;
     debian)
-      echo "  sudo apt install python3-nautilus ffmpeg zenity qemu-utils"
+      echo "  sudo apt install python3-nautilus ffmpeg zenity qemu-utils \\"
+      echo "    imagemagick poppler-utils ghostscript p7zip-full zip unzip libarchive-tools unrar zstd xz-utils bzip2"
       ;;
     fedora)
-      echo "  sudo dnf install nautilus-python ffmpeg zenity qemu-img"
+      echo "  sudo dnf install nautilus-python ffmpeg zenity qemu-img \\"
+      echo "    ImageMagick poppler-utils ghostscript p7zip zip unzip libarchive unrar zstd xz bzip2"
       ;;
     *)
-      echo "  Arch:          sudo pacman -S --needed nautilus-python ffmpeg zenity qemu-img"
-      echo "  Debian/Ubuntu: sudo apt install python3-nautilus ffmpeg zenity qemu-utils"
-      echo "  Fedora:        sudo dnf install nautilus-python ffmpeg zenity qemu-img"
+      echo "  Arch:          sudo pacman -S --needed nautilus-python ffmpeg zenity qemu-img imagemagick poppler ghostscript p7zip zip unzip libarchive unrar zstd xz bzip2"
+      echo "  Debian/Ubuntu: sudo apt install python3-nautilus ffmpeg zenity qemu-utils imagemagick poppler-utils ghostscript p7zip-full zip unzip libarchive-tools unrar zstd xz-utils bzip2"
+      echo "  Fedora:        sudo dnf install nautilus-python ffmpeg zenity qemu-img ImageMagick poppler-utils ghostscript p7zip zip unzip libarchive unrar zstd xz bzip2"
       ;;
   esac
 }
@@ -86,6 +95,9 @@ echo "Detected distro family: $FAMILY"
 
 missing_required=()
 missing_optional=()
+missing_image=()
+missing_pdf=()
+missing_archive=()
 
 has_nautilus_python || missing_required+=("nautilus-python")
 command -v ffmpeg >/dev/null 2>&1 || missing_required+=("ffmpeg")
@@ -93,21 +105,61 @@ command -v ffprobe >/dev/null 2>&1 || missing_required+=("ffprobe")
 command -v zenity >/dev/null 2>&1 || missing_optional+=("zenity")
 command -v qemu-img >/dev/null 2>&1 || missing_optional+=("qemu-img")
 
+if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
+  missing_image+=("imagemagick")
+fi
+
+for tool in pdfunite pdfseparate pdftoppm pdftotext pdfimages pdftocairo gs; do
+  command -v "$tool" >/dev/null 2>&1 || missing_pdf+=("$tool")
+done
+
+for tool in 7z zip unzip tar gzip xz zstd bzip2; do
+  command -v "$tool" >/dev/null 2>&1 || missing_archive+=("$tool")
+done
+command -v unrar >/dev/null 2>&1 || missing_archive+=("unrar (RAR extraction)")
+
 report_deps() {
-  if [ "${#missing_required[@]}" -eq 0 ] && [ "${#missing_optional[@]}" -eq 0 ]; then
-    echo "All dependencies found."
-    return 0
-  fi
+  local required_ok=1
+  local any_missing=0
+
   if [ "${#missing_required[@]}" -gt 0 ]; then
     echo "Missing REQUIRED dependencies: ${missing_required[*]}"
+    required_ok=0
+    any_missing=1
+  else
+    echo "All required dependencies found."
   fi
+
   if [ "${#missing_optional[@]}" -gt 0 ]; then
-    echo "Missing OPTIONAL dependencies: ${missing_optional[*]}"
-    echo "  zenity   -> no progress/cancel dialog"
+    echo "Missing optional dependencies: ${missing_optional[*]}"
+    echo "  zenity   -> no progress/cancel/password dialogs"
     echo "  qemu-img -> no QEMU disk-image menu"
+    any_missing=1
   fi
-  echo
-  print_install_hint "$FAMILY"
+
+  if [ "${#missing_image[@]}" -gt 0 ]; then
+    echo "Image Tools unavailable: missing ${missing_image[*]}"
+    any_missing=1
+  fi
+
+  if [ "${#missing_pdf[@]}" -gt 0 ]; then
+    echo "Some PDF Tools unavailable: missing ${missing_pdf[*]}"
+    any_missing=1
+  fi
+
+  if [ "${#missing_archive[@]}" -gt 0 ]; then
+    echo "Some Archive Tools unavailable: missing ${missing_archive[*]}"
+    any_missing=1
+  fi
+
+  if [ "$any_missing" -eq 1 ]; then
+    echo
+    print_install_hint "$FAMILY"
+  fi
+
+  if [ "$required_ok" -eq 1 ]; then
+    return 0
+  fi
   return 1
 }
 
@@ -154,7 +206,7 @@ fi
 
 echo
 if report_deps; then
-  echo "Done. Right-click selected video/audio files for 'FFmpeg Tools' or a disk image for 'QEMU Convert'."
+  echo "Done. Right-click video/audio for 'FFmpeg Tools', images for 'Image Tools', PDFs for 'PDF Tools', archives/folders for 'Archive Tools', or a disk image for 'QEMU Convert'."
   exit 0
 fi
 

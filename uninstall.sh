@@ -2,7 +2,13 @@
 set -euo pipefail
 
 DEST="${XDG_DATA_HOME:-$HOME/.local/share}/nautilus-python/extensions"
-FILES=(ffmpeg_tools.py ffmpeg_batch.py qemu_convert.py)
+FILES=(
+  ffmpeg_tools.py
+  ffmpeg_batch.py
+  file_tools.py
+  file_batch.py
+  qemu_convert.py
+)
 
 for file in "${FILES[@]}"; do
   rm -f "$DEST/$file"

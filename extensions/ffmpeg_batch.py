@@ -26,16 +26,25 @@ QUALITY = {
     "fast": ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "25"],
 }
 
-AUDIO = {
-    "mp3": ["-c:a", "libmp3lame", "-b:a", "320k"],
-    "m4a": ["-c:a", "aac", "-b:a", "192k"],
-    "wav": ["-c:a", "pcm_s16le"],
+AUDIO_CODEC = {
+    "mp3": ["-c:a", "libmp3lame"],
+    "m4a": ["-c:a", "aac"],
+    "ogg": ["-c:a", "libvorbis"],
+    "opus": ["-c:a", "libopus"],
 }
 
-AUDIO_LABEL = {
-    "mp3": " (MP3 320k)",
-    "m4a": " (AAC 192k)",
-    "wav": " (WAV)",
+AUDIO_DEFAULT_TIER = {
+    "mp3": "320",
+    "m4a": "192",
+    "ogg": "192",
+    "opus": "192",
+}
+
+AUDIO_NAME = {
+    "mp3": "MP3",
+    "m4a": "AAC",
+    "ogg": "OGG",
+    "opus": "OPUS",
 }
 
 AUDIO_EXT = {
@@ -331,12 +340,32 @@ def build_job(mode, src):
         )
 
     if mode.startswith("audio:"):
-        ext = mode.split(":", 1)[1]
-        label = AUDIO_LABEL.get(ext, f" ({ext.upper()})")
-        return Job(
-            output_for(src, label, f".{ext}"),
-            ["-map", "0:a:0?", "-vn"] + AUDIO[ext],
-        )
+        parts = mode.split(":")
+        fmt = parts[1]
+        tier = parts[2] if len(parts) > 2 else None
+        if fmt == "wav":
+            return Job(
+                output_for(src, " (WAV)", ".wav"),
+                ["-map", "0:a:0?", "-vn", "-c:a", "pcm_s16le"],
+            )
+        if fmt == "flac":
+            return Job(
+                output_for(src, " (FLAC)", ".flac"),
+                ["-map", "0:a:0?", "-vn", "-c:a", "flac", "-ac", "2"],
+            )
+        if fmt not in AUDIO_CODEC:
+            raise ValueError(f"Unknown audio format: {fmt}")
+        if tier is None:
+            tier = AUDIO_DEFAULT_TIER[fmt]
+        if tier not in ("48", "192", "320"):
+            raise ValueError(f"Unsupported bitrate: {tier}")
+        channels = "1" if tier == "48" else "2"
+        args = ["-map", "0:a:0?", "-vn"] + AUDIO_CODEC[fmt]
+        args += ["-b:a", f"{tier}k", "-ac", channels]
+        if fmt == "opus":
+            args += ["-vbr", "on"]
+        label = f" ({AUDIO_NAME[fmt]} {tier}k)"
+        return Job(output_for(src, label, f".{fmt}"), args)
 
     if mode == "audio_copy":
         _, has_audio, codec = probe_streams(src)
