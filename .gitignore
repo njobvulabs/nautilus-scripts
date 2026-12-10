@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Conversion output
+converted/
+*.avi
+*.mp4
+*.mp3
+*.m4a
+*.wav
+*.gif

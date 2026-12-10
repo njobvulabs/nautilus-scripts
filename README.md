@@ -1,0 +1,120 @@
+# nautilus-scripts
+
+Nautilus (GNOME Files) Python extensions and helper scripts, packaged for easy
+installation. Right-click your selected files to convert video, extract audio,
+and convert virtual disk images — no terminal needed.
+
+## Features
+
+### FFmpeg Tools (video/audio)
+
+- **Video Quality & Scaling** — transcode to 1080p / 720p / 480p, high
+  compression, or fast low-CPU preset.
+- **Extract Audio Track** — MP3 (320 kbps), AAC (`.m4a`), or uncompressed WAV.
+- **Quick Utilities** — animated GIF, fast MP4 remux, mute (remove audio),
+  and 30-second preview trim.
+- **Legacy / DVD Player** — convert to an old-player-friendly AVI
+  (`MPEG-4/Xvid`, 640px wide, 25 fps, MP3 stereo) written to a `converted/`
+  folder next to each source file.
+
+All conversions show a **zenity progress window with a Cancel button**. A
+single window tracks the whole batch; cancelling stops ffmpeg and removes the
+half-written output file.
+
+### QEMU Convert (disk images)
+
+Convert virtual disk images between Qcow2 (KVM), VDI (VirtualBox), and raw
+IMG formats using `qemu-img`.
+
+## Requirements
+
+| Dependency        | Required | Used for                          |
+| ----------------- | -------- | --------------------------------- |
+| `nautilus-python` | yes      | loading the extensions            |
+| `ffmpeg`          | yes      | video/audio conversion            |
+| `ffprobe`         | yes      | progress percentage               |
+| `zenity`          | no       | progress / cancel / error dialogs |
+| `qemu-img`        | no       | virtual disk conversion           |
+
+Install commands by distribution:
+
+```bash
+# Arch / Manjaro
+sudo pacman -S --needed nautilus-python ffmpeg zenity qemu-img
+
+# Debian / Ubuntu
+sudo apt install python3-nautilus ffmpeg zenity qemu-utils
+
+# Fedora
+sudo dnf install nautilus-python ffmpeg zenity qemu-img
+```
+
+## Install
+
+```bash
+git clone https://github.com/njobvulabs/nautilus-scripts.git
+cd nautilus-scripts
+./install.sh
+```
+
+The script copies `extensions/*.py` into
+`${XDG_DATA_HOME:-$HOME/.local/share}/nautilus-python/extensions` and reloads
+Nautilus.
+
+It detects your distribution family (Arch/Debian/Fedora), checks for the
+required and optional dependencies, and prints the correct install command if
+anything is missing. If a required dependency is missing it still installs the
+files but exits with a non-zero status.
+
+To check dependencies without installing anything:
+
+```bash
+./install.sh --check
+```
+
+### Development install
+
+To edit the scripts in the clone and have changes picked up, symlink instead of
+copying:
+
+```bash
+./install.sh --link
+```
+
+Then after editing, reload with `nautilus -q`.
+
+## Usage
+
+1. Open Nautilus and select one or more video files (or a disk image).
+2. Right-click and choose **FFmpeg Tools** or **QEMU Convert**.
+3. Pick an action. Only the files you selected are processed.
+
+Legacy AVI conversion writes results to a `converted/` subfolder next to each
+source file and never overwrites existing files (it adds `_1`, `_2`, …).
+
+## Uninstall
+
+```bash
+./uninstall.sh
+```
+
+## Compatibility
+
+Targets `nautilus-python` 4.x / Nautilus 43+ (menu providers use the
+`get_file_items(self, files)` signature).
+
+## Troubleshooting
+
+- **Menu does not appear** — make sure `nautilus-python` is installed, then run
+  `nautilus -q` and reopen Files. Load errors can be inspected with
+  `NAUTILUS_PYTHON_DEBUG=misc nautilus`.
+- **`Namespace Nautilus not available` / extension fails to load** — the
+  `nautilus-python` version is out of sync with Nautilus. Upgrade the package
+  (requires Nautilus >= 43), then `nautilus -q`.
+- **No progress window or Cancel button** — `zenity` is not installed; the
+  conversion still runs without a dialog.
+- **No QEMU menu** — `qemu-img` is not installed.
+
+## License
+
+[MIT](LICENSE)
