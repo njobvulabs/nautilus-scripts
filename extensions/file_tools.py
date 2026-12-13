@@ -79,6 +79,8 @@ IMAGE_CONVERSIONS = [
     ("TIFF", "tiff", "Convert to TIFF"),
     ("GIF", "gif", "Convert to GIF"),
     ("PDF", "pdf", "Convert to PDF"),
+    ("ISO", "iso", "Convert ISO to image"),
+    ("ISO-img", "iso", "Convert image to ISO"),
 ]
 
 IMAGE_FITS = [
@@ -316,6 +318,36 @@ class FileToolsExtension(GObject.GObject, Nautilus.MenuProvider):
                 images,
                 f"image:flip:{direction}",
             )
+
+        iso_to_image = self._group(
+            menu,
+            "FileTools::Image::ISOToImage",
+            "ISO to Image",
+            "Extract images from an ISO file",
+        )
+        self._append(
+            iso_to_image,
+            "FileTools::Image::ISOToImage",
+            "Extract ISO to Image",
+            "Extract and convert images from ISO",
+            images,
+            "image:iso-to-image",
+        )
+
+        iso_from_image = self._group(
+            menu,
+            "FileTools::Image::ISOFromImage",
+            "Image to ISO",
+            "Create ISO from images",
+        )
+        self._append(
+            iso_from_image,
+            "FileTools::Image::ISOFromImage",
+            "Create ISO from Images",
+            "Create an ISO image from selected files",
+            images,
+            "image:image-to-iso",
+        )
 
         strip = [f for f in images]
         pngs = [f for f in images if _ext(f) == ".png"]

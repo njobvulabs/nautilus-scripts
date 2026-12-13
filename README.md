@@ -40,10 +40,13 @@ terminal needed.
   recompress WebP, or reduce JPEGs to roughly 500 KB / 1000 KB.
 - **Combine** — combine two or more images (sorted by name) into a PDF or an
   animated GIF.
+- **ISO to Image** — extract and convert images from an ISO file to PNG.
+- **Image to ISO** — create an ISO9660 image from selected image files.
 
 Conversions use ImageMagick’s first frame for still-image targets; GIF, TIFF,
 and PDF targets preserve multi-frame input where ImageMagick supports it.
 Image Tools appear only when ImageMagick (`magick` or `convert`) is installed.
+ISO conversion requires 7-Zip (`7z`).
 
 ### PDF Tools
 
@@ -202,6 +205,8 @@ Examples:
 - Select a folder and choose **Archive Tools → Compress → Compress to tar.zst**.
 - Select an archive and choose **Archive Tools → Extract → Extract to New
   Folder**.
+- Select an ISO file and choose **Image Tools → ISO to Image** to extract images.
+- Select one or more images and choose **Image Tools → Image to ISO** to create an ISO.
 
 ## Uninstall
 

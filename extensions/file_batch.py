@@ -46,6 +46,22 @@ ARCHIVE_SUFFIXES = (
     ".rpm",
 )
 
+IMAGE_EXTS = (
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".avif",
+    ".heic",
+    ".heif",
+    ".tif",
+    ".tiff",
+    ".gif",
+    ".bmp",
+    ".svg",
+    ".jxl",
+)
+
 
 def _on_signal(signum, frame):
     STATE["stop"] = True
@@ -489,6 +505,79 @@ def build_image_job(mode, src):
     raise ValueError(f"Unknown image action: {action}")
 
 
+def iso_to_image(mode, src):
+    lower = os.path.basename(src).lower()
+    if not lower.endswith(".iso"):
+        raise ValueError(f"Not an ISO file: {src}")
+    temp_dir = tempfile.mkdtemp(prefix=".iso-extract-", dir=os.path.dirname(src) or ".")
+    Seven = shutil.which("7z") or shutil.which("bsdtar")
+    if not Seven:
+        raise ValueError("7z or bsdtar is required for ISO extraction")
+    if Seven == "7z":
+        cmd = [Seven, "x", "-y", f"-o{temp_dir}", "--", src]
+    else:
+        cmd = [Seven, "x", "-o", temp_dir, "--", src]
+    job = Job(cmd, temp_dir=temp_dir, output=temp_dir)
+    status, err = _execute(job.cmd, job.temp_dir, None)
+    if status != "done":
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise ValueError(f"Failed to extract ISO: {err or 'unknown error'}")
+    # Find the first image file in the extracted content
+    extracted_files = []
+    for root, dirs, files in os.walk(temp_dir):
+        for f in files:
+            ext = os.path.splitext(f)[1].lower()
+            if ext in IMAGE_EXTS:
+                extracted_files.append(os.path.join(root, f))
+    if not extracted_files:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise ValueError("No image files found in ISO")
+    # Use the first image found, convert if needed
+    out = output_for(src, " (extracted)", ".png")
+    if len(extracted_files) == 1:
+        shutil.copy2(extracted_files[0], out)
+    else:
+        magick = _magick()
+        cmd = [magick, extracted_files[0], "-auto-orient", out]
+        errfile = tempfile.TemporaryFile()
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=errfile)
+            proc.wait()
+        except OSError:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise ValueError("ImageMagick failed to convert")
+    return Job(output=out)
+
+
+def image_to_iso(mode, files):
+    if len(files) < 1:
+        raise ValueError("At least one image file required")
+    if len(files) == 1:
+        src = files[0]
+    else:
+        src = files[0]
+    fmt = mode.split(":")[2] if ":" in mode else "iso"
+    out = output_for(src, " (ISO)", ".iso")
+    img_ext = os.path.splitext(src)[1].lower()
+    if img_ext not in IMAGE_EXTS:
+        raise ValueError(f"Not an image file: {src}")
+    Seven = shutil.which("7z")
+    if not Seven:
+        raise ValueError("7z is required for ISO creation")
+    if len(files) == 1:
+        cmd = [Seven, "a", "-tiso", out, src]
+    else:
+        arg = " ".join([os.path.basename(f) for f in files])
+        cmd = [Seven, "a", "-tiso", out, "--", arg]
+    job = Job(cmd, output=out)
+    status, err = _execute(job.cmd, None, None)
+    if status != "done":
+        if os.path.exists(out):
+            os.remove(out)
+        raise ValueError(f"Failed to create ISO: {err or 'unknown error'}")
+    return Job(output=out)
+
+
 def build_image_combine(mode, files):
     parts = mode.split(":")
     if len(parts) < 3 or parts[2] not in ("pdf", "gif"):
@@ -759,6 +848,34 @@ def handle_image(mode, files, zenity):
         except (ValueError, OSError) as exc:
             return [str(exc)]
         status, message = run_job(job, zenity, "Combining images…")
+        if status == "cancelled":
+            return []
+        if status == "error":
+            return [_short_err(message)]
+        return []
+
+    if action in ("iso-to-image",):
+        if len(files) < 1:
+            return ["Select an ISO file"]
+        try:
+            job = iso_to_image(mode, files[0])
+        except (ValueError, OSError) as exc:
+            return [str(exc)]
+        status, message = run_job(job, zenity, "Extracting ISO…")
+        if status == "cancelled":
+            return []
+        if status == "error":
+            return [_short_err(message)]
+        return []
+
+    if action in ("image-to-iso",):
+        if len(files) < 1:
+            return ["Select an image file"]
+        try:
+            job = image_to_iso(mode, files)
+        except (ValueError, OSError) as exc:
+            return [str(exc)]
+        status, message = run_job(job, zenity, "Creating ISO…")
         if status == "cancelled":
             return []
         if status == "error":
