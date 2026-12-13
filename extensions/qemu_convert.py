@@ -9,7 +9,7 @@ FORMATS = {
     '.img': ('raw', 'IMG (Raw)'),
 }
 
-VALID_SOURCES = ('.qcow2', '.raw', '.img', '.vmdk', '.vdi')
+VALID_SOURCES = ('.qcow2', '.raw', '.img', '.vmdk', '.vdi', '.iso')
 
 
 class QemuConvertExtension(GObject.GObject, Nautilus.MenuProvider):

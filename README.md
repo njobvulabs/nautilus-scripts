@@ -82,8 +82,8 @@ only when a suitable compressor or extractor is installed.
 
 ### QEMU Convert (disk images)
 
-Convert virtual disk images between Qcow2 (KVM), VDI (VirtualBox), and raw
-IMG formats using `qemu-img`.
+Convert virtual disk images between Qcow2 (KVM), VDI (VirtualBox), raw
+IMG formats, and ISO files using `qemu-img`.
 
 ## Behavior
 
