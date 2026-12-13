@@ -420,7 +420,6 @@ class Zenity:
                     "Starting…",
                     "--percentage",
                     "0",
-                    "--auto-close",
                     "--width",
                     "420",
                 ],

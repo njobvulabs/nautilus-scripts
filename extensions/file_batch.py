@@ -223,7 +223,6 @@ class Zenity:
             title,
             "--text",
             "Starting…",
-            "--auto-close",
             "--width",
             "420",
         ]
